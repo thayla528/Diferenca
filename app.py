@@ -1,66 +1,89 @@
+'''
+IMPORTAÇÕES:
+- Flask: O "motor" da aplicação web.
+- request: Para capturar os dados enviados pelo usuário (JSON).
+- jsonify: Para transformar dicionários Python em respostas JSON.
+- BaseModel: Classe base do Pydantic para criar modelos de validação.
+- Field: Função do Pydantic usada para adicionar regras e detalhes extras aos campos.
+  O '...' indica que o campo é OBRIGATÓRIO. A 'description' explica o formato esperado.
+- datetime: Para manipular datas básicas do sistema.
+- relativedelta: A forma mais precisa de calcular diferença entre meses e anos separadamente.
+'''
+
 from flask import Flask, request, jsonify
-from datetime import datetime, date
+from pydantic import BaseModel, Field, ValidationError
+from datetime import datetime
 from dateutil.relativedelta import relativedelta
 
 app = Flask(__name__)
 
-# no terminal(pip install flask python-dateutil)
+'''
+MODELO DE DADOS:
+- EntradaData: Define a estrutura que o JSON deve ter.
+- Field: Valida o campo 'data'. Se o usuário não enviar ou enviar errado, o Pydantic trava.
+'''
+class EntradaData(BaseModel):
+    data: str = Field(..., description="Data no formato YYYY-MM-DD")
 
-@app.route('/validade/<data_informada>/<int:quantidade>/<unidade>', methods=['GET'])
-def validado(data_informada, quantidade, unidade):
-    mapa_unidades = {
-        'dias': 'days', 'meses': 'months', 'anos': 'years', 'semanas': 'weeks',
-        'days': 'days', 'months': 'months', 'years': 'years', 'weeks': 'weeks'
-    }
 
+@app.route('/verificacao-data/<data_informada>', methods=['GET'])
+def verificacao_data(data_informada):
+    '''
+    LÓGICA DA ROTA:
+    1. Recebe o JSON e valida com o modelo EntradaData.
+    2. Converte a string de texto para um objeto de data real (strptime).
+
+    O QUE É O 'diff'?
+    - É a variável que armazena o resultado do 'relativedelta'.
+    - Diferente de uma conta comum, o 'diff' quebra a diferença em anos, meses e dias.
+    - Exemplo: Se a diferença for 1 ano e 2 meses, diff.years será 1 e diff.months será 2.
+
+    CÁLCULO DE MESES:
+    - (diff.years * 12 + diff.months) transforma os anos em meses (multiplicando por 12)
+      e soma com os meses que sobraram para dar o total exato.
+
+    O QUE É O 'abs()' (Valor Absoluto):
+    - É uma função que remove o sinal de menos (-).
+    - Garante que a distância entre as datas seja sempre um número positivo,
+      mesmo que a data informada seja no futuro.
+    '''
     try:
-        unidade_en = mapa_unidades.get(unidade.lower())
+        # Valida os dados de entrada com o Pydantic
+        # Corrigido: Removido o .json, pois data_informada vem da URL
+        corpo = EntradaData(data=data_informada)
 
-        if not unidade_en:
-            return jsonify({"erro": f"Unidade '{unidade}' inválida."}), 400
+        # Transforma o texto do JSON em uma data que o Python entende
+        data_dt = datetime.strptime(corpo.data, '%Y-%m-%d').date()
+        hoje = datetime.today().date()
 
-        data_dt = datetime.strptime(data_informada, '%Y-%m-%d').date()
-        hoje = date.today()
+        # O 'diff' calcula a diferença detalhada entre hoje e a data informada
+        # Corrigido: Usando data_dt (objeto) em vez da string original
+        diff = relativedelta(hoje, data_dt)
 
-        # --- ONDE O CÁLCULO COMEÇA ---
-
-        # 1. Monta o dicionário de argumentos (ex: {'months': 6})
-        # O Python prepara 'quantidade' para ser aplicada na unidade correta.
-        kwargs = {unidade_en: quantidade}
-
-        # 2. O CORAÇÃO DO CÁLCULO:
-        # relativedelta(**kwargs) cria o intervalo de tempo (ex: +6 meses).
-        # Somar (+) com data_dt aplica esse intervalo à data original,
-        # gerando automaticamente o dia exato do vencimento no calendário.
-        vencimento = data_dt + relativedelta(**kwargs)
-
-        # --- FIM DO CÁLCULO PRINCIPAL ---
-
-        if vencimento < hoje:
-            situacao = "Vencido"
-        elif vencimento > hoje:
-            situacao = "Na validade"
+        # Define se a data pertence ao passado, futuro ou se é hoje (presente)
+        if data_dt < hoje:
+            situacao = "passado"
+        elif data_dt > hoje:
+            situacao = "futuro"
         else:
-            situacao = "Vence hoje"
+            situacao = "presente"
+
+        tentar_diferenca_dia = abs(diff.years * 12 + diff.months)
+
 
         return jsonify({
-            "status": "sucesso",
-            "entrada": data_dt.strftime("%d/%m/%Y"),
-            "adicionado": f"{quantidade} {unidade}",
-            "vencimento": vencimento.strftime("%d/%m/%Y"),
-
-            # CÁLCULO AUXILIAR: Subtrai a data final da inicial para obter o total bruto de dias.
-            "dias_corridos": (vencimento - data_dt).days,
-
             "situacao": situacao,
-            "hoje": hoje.strftime("%d/%m/%Y")
+            # Usamos abs() em todos para nunca retornar números negativos
+            "dias_diferenca": abs((hoje - data_dt).days),
+            "meses_diferenca": abs(diff.years * 12 + diff.months),
+            "anos_diferenca": abs(diff.years)
         })
 
-    except ValueError:
-        return jsonify({"erro": "Data inválida. Use AAAA-MM-DD"}), 400
-    except Exception as e:
-        return jsonify({"erro": str(e)}), 500
+    except (ValueError, ValidationError, TypeError):
+        # Retorna erro caso a data esteja no formato errado ou o JSON esteja vazio
+        return jsonify({"erro": "Formato de data inválido ou JSON ausente. Use YYYY-MM-DD"}), 400
 
 
 if __name__ == '__main__':
+    # Roda o servidor na porta 5003 com debug ativo para facilitar testes
     app.run(debug=True, port=5003)
